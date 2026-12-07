@@ -1,19 +1,22 @@
 # search-perch
 
-Snap a photo of something you want to sell. search-perch reads the item's label and barcode on your phone, suggests up to 5 matches with one-tap price searches, asks a few quick questions, and writes a Craigslist ad you can copy or email.
+Snap a photo of something you want to sell. search-perch reads the label and barcode on your phone, finds matching products online with pictures, prices and descriptions, fills in the ad from that product data, asks only for what it couldn't find, and writes a Craigslist ad you can copy or email.
 
-No API key, no account and no cost. Everything runs in the phone's browser.
+No API key, no account and no cost.
 
 ## How it works
 
 1. **Photos**: add up to 7. For the best match, include a close-up of the brand label, model sticker or barcode.
-2. **Research**: scripts run on the phone:
-   - **Barcode reader** (ZXing): finds UPC/EAN barcodes and looks them up in UPCitemdb's free database, which returns the product name, model, color, size and store prices.
-   - **Text reader** (Tesseract.js): reads brand names and model numbers off labels.
-   - **Object recognizer** (MobileNet / TensorFlow.js): guesses what kind of thing it is ("stand mixer", "backpack").
-3. **Match**: up to 5 candidates built from what was found. Each one has one-tap **eBay sold**, **Facebook Marketplace**, **Craigslist** and **Google** searches so you can confirm it. You can also type what it is yourself, or use Google Lens or the iPhone Photos app's Look Up.
-4. **Details**: condition, whether it works, flaws, what's included, and delivery (**Pickup only**, **Pickup or ship**, or **Ship only**). For the price, tap a price search, type a few prices you see, and you get Quick sale, Fair and Top suggestions that adjust for condition.
-5. **Ad**: an editable title (with a 70-character counter), price and description. You can copy it, email it, or share the photos.
+2. **Research**: on the phone, `research.js` reads barcodes (ZXing), label text (Tesseract.js) and the type of object (MobileNet). `web.js` then looks up matching products in the UPCitemdb product database.
+3. **Match**: up to 5 options, each with a product image, store price range and a short description, plus eBay sold, Marketplace and Craigslist searches. You can also type what it is.
+4. **Product details**: when you pick a match, the app gathers the full product record online (brand, model, color, size, category, store prices) and fills in the ad.
+5. **Almost done**: you're only asked for:
+   - Condition (required)
+   - Flaws and what's included (optional)
+   - Any detail that wasn't found online
+6. **Price**: a suggested price comes from the new price found online and adjusts for condition. Tap **Edit price** to type your own, use the slider or the Quick sale / Fair / Top buttons, or enter sold prices for a better suggestion.
+7. **Location**: tap **Change** next to the pickup location to type a new one or use 📍 **Here** (your phone's location). You can save it as your default, or change it in Settings.
+8. **Ad**: an editable title (with a 70-character counter), price and description. You can copy it, email it, or share the photos.
 
 ## Put it on GitHub Pages
 
@@ -23,9 +26,24 @@ No API key, no account and no cost. Everything runs in the phone's browser.
 4. The site goes live at `https://<your-username>.github.io/search-perch/`.
 5. On your iPhone, open it in Safari, then tap **Share → Add to Home Screen**.
 
+## About the product lookups
+
+Browsers only let a web page read another site if that site allows it, and UPCitemdb doesn't. So product lookups go through a relay:
+
+- **Default:** the free public relay allorigins.win. No setup needed, but it can be slow or down. Because many people share it, the product database's free daily limit (about 100 lookups) can run out.
+- **Recommended:** your own free helper, set up once in about 5 minutes:
+  1. Sign up free at <https://dash.cloudflare.com> and open **Workers & Pages → Create → Create Worker**.
+  2. Name it `search-perch`, click **Deploy**, then **Edit code**.
+  3. Replace all the code with the contents of `worker.js` and click **Deploy**.
+  4. Copy the worker's address (like `https://search-perch.yourname.workers.dev`).
+  5. In the app, open Settings (top right) and paste the address into **Research helper**.
+
+The helper only fetches from the product database (it can't be used for anything else), and it caches answers for a day to save lookups. `worker.js` doesn't need to be on GitHub Pages, but it's harmless there.
+
+What gets sent: barcode numbers and short product searches (like "KitchenAid KSM150PSER"). Your photos never leave the phone. 📍 **Here** sends your approximate coordinates to BigDataCloud's free service to turn them into a city name.
+
 ## Notes
 
-- The first research run downloads the reading and recognition tools (about 25 MB) from the jsDelivr CDN. After that they're cached, so use Wi-Fi the first time.
-- UPCitemdb's free lookup allows about 100 lookups a day. If a barcode isn't in its database, the barcode number itself is used as a search, and eBay and Google both find products by number.
-- Settings (top right) hold your pickup area, Craigslist site (`portland` covers Hillsboro), payment methods, carrier, shipping time and default delivery option.
-- Your last research and your last ad are saved on the phone, so switching to Safari tabs to check prices won't lose your place.
+- The first research run downloads the reading tools (about 25 MB) from jsDelivr, so use Wi-Fi the first time. After that they're cached.
+- If no product data is found, you'll be asked for the details instead, and the price can be set by hand.
+- Your last research and your last ad are saved on the phone.

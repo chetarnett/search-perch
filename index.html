@@ -42,10 +42,13 @@
 
       <div class="card">
         <h2>Ad defaults</h2>
-        <label class="field">
-          <span>Pickup area</span>
-          <input id="location" type="text" placeholder="Hillsboro, OR" autocomplete="address-level2">
-        </label>
+        <div class="field">
+          <span>Seller location</span>
+          <div class="add-row tight">
+            <input id="location" type="text" placeholder="Hillsboro, OR" autocomplete="address-level2">
+            <button type="button" class="btn small" data-action="locate-settings" aria-label="Use my current location">📍 Here</button>
+          </div>
+        </div>
         <label class="field">
           <span>Craigslist site</span>
           <input id="clSite" type="text" autocapitalize="off" spellcheck="false" placeholder="portland">
@@ -91,6 +94,15 @@
         </label>
       </div>
 
+      <div class="card">
+        <h2>Research helper <em>(optional)</em></h2>
+        <label class="field">
+          <span>Helper address</span>
+          <input id="helperUrl" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://search-perch.yourname.workers.dev">
+        </label>
+        <p class="hint">Leave blank to use a free public relay for product lookups. For faster, more reliable lookups, set up your own free helper (see the README) and paste its address here.</p>
+      </div>
+
       <div class="actions sticky">
         <button type="button" class="btn primary" data-action="save-settings">Save</button>
       </div>
@@ -130,7 +142,7 @@
         <div class="perch-loader" aria-hidden="true"><span></span><span></span><span></span></div>
         <h1 id="searchStatus">Researching your item…</h1>
         <ul class="progress" id="progressList"></ul>
-        <p class="lede">Runs on your phone. The first time takes longer while the tools download (about 25 MB); after that they're cached.</p>
+        <p class="lede">Reads your photos on your phone, then looks up matching products online. The first run takes longer while the tools download (about 25 MB).</p>
         <button type="button" class="btn ghost" data-action="cancel-search">Cancel</button>
       </div>
     </section>
@@ -142,7 +154,7 @@
       <div id="researchNote" class="alert soft" hidden></div>
       <div class="add-row own-search">
         <input id="ownQuery" type="text" placeholder="Or type what it is (brand + model)">
-        <button type="button" class="btn small" data-action="own-search">Add</button>
+        <button type="button" class="btn small" data-action="own-search">Search</button>
       </div>
       <div id="matchList" class="match-list"></div>
       <div class="actions">
@@ -151,10 +163,21 @@
       </div>
     </section>
 
+    <!-- GATHERING -->
+    <section data-screen="gathering" hidden>
+      <div class="searching">
+        <div class="perch-loader" aria-hidden="true"><span></span><span></span><span></span></div>
+        <h1>Gathering product details…</h1>
+        <p class="lede" id="gatherWhat"></p>
+      </div>
+    </section>
+
     <!-- DETAILS -->
     <section data-screen="details" hidden>
-      <h1>A few quick taps</h1>
-      <p class="lede" id="detailsFor"></p>
+      <h1>Almost done</h1>
+      <p class="lede">Only what we couldn't find online is asked below.</p>
+
+      <div class="card web-card" id="webCard"></div>
 
       <div class="card">
         <h2>Condition <span class="req">required</span></h2>
@@ -174,7 +197,7 @@
       </div>
 
       <div class="card">
-        <h2>Flaws</h2>
+        <h2>Flaws <em>(optional)</em></h2>
         <div class="chips" id="flawChips">
           <button type="button" class="chip" data-val="No notable flaws">No notable flaws</button>
           <button type="button" class="chip" data-val="Light scratches">Light scratches</button>
@@ -186,9 +209,14 @@
           <button type="button" class="chip" data-val="Normal signs of use">Normal signs of use</button>
         </div>
         <label class="field">
-          <span>Where / details <em>(optional)</em></span>
+          <span>Where / details</span>
           <input id="flawText" type="text" placeholder="e.g. scratch on left side, missing one knob">
         </label>
+      </div>
+
+      <div class="card" id="missingCard" hidden>
+        <h2>Couldn't find online <em>(optional)</em></h2>
+        <div id="missingFields"></div>
       </div>
 
       <div class="card">
@@ -202,25 +230,35 @@
 
       <div class="card">
         <h2>Price</h2>
-        <p class="hint">Check what it sells for:</p>
-        <div class="links" id="priceLinks"></div>
-        <label class="field">
-          <span>Prices you saw <em>(sold or listed, any order)</em></span>
-          <input id="compPrices" type="text" placeholder="e.g. 180, 220, 250" autocomplete="off">
-        </label>
-        <label class="field">
-          <span>New / retail price <em>(optional)</em></span>
-          <input id="newPrice" type="text" inputmode="decimal" placeholder="e.g. 449" autocomplete="off">
-        </label>
-        <div class="price-row">
-          <span class="dollar">$</span>
-          <input id="price" type="number" inputmode="decimal" min="0" step="1" placeholder="0">
+        <div class="price-show">
+          <div>
+            <small>Suggested price</small>
+            <b id="priceShow">—</b>
+          </div>
+          <button type="button" class="btn small" data-action="edit-price" id="editPriceBtn">Edit price</button>
         </div>
-        <input id="priceRange" type="range" min="0" max="500" step="1" aria-label="Price slider">
-        <div class="presets" id="pricePresets"></div>
         <p class="hint" id="priceBasis"></p>
+        <div id="priceEdit" hidden>
+          <div class="price-row">
+            <span class="dollar">$</span>
+            <input id="price" type="number" inputmode="decimal" min="0" step="1" placeholder="0" aria-label="Your price">
+          </div>
+          <input id="priceRange" type="range" min="0" max="500" step="1" aria-label="Price slider">
+          <div class="presets" id="pricePresets"></div>
+          <p class="hint">Check what it sells for used:</p>
+          <div class="links" id="priceLinks"></div>
+          <label class="field">
+            <span>Sold prices you saw <em>(optional, improves the suggestion)</em></span>
+            <input id="compPrices" type="text" placeholder="e.g. 180 220 250" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>New / retail price</span>
+            <input id="newPrice" type="text" inputmode="decimal" placeholder="e.g. 449" autocomplete="off">
+          </label>
+          <button type="button" class="btn link" data-action="reset-price">Use suggested price</button>
+        </div>
         <details id="compsBox" hidden>
-          <summary>Offers found for this barcode</summary>
+          <summary>Prices found online</summary>
           <ul id="compsList" class="comps"></ul>
         </details>
       </div>
@@ -232,12 +270,23 @@
           <button type="button" data-val="both">Pickup or ship</button>
           <button type="button" data-val="ship">Ship only</button>
         </div>
+        <div class="loc-row">
+          <span>📍 <b id="locShow"></b></span>
+          <button type="button" class="btn link inline" data-action="edit-loc">Change</button>
+        </div>
+        <div id="locEdit" hidden>
+          <div class="add-row tight">
+            <input id="adLocation" type="text" placeholder="City, ST" autocomplete="address-level2">
+            <button type="button" class="btn small" data-action="locate-ad">📍 Here</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="locDefault" checked><span>Save as my default location</span></label>
+          <button type="button" class="btn small wide" data-action="apply-loc">Done</button>
+        </div>
         <p class="hint" id="deliverySummary"></p>
-        <p class="hint">Change the area, carrier, payment options and default in Settings (top-right button).</p>
       </div>
 
       <details class="card" id="itemDetails">
-        <summary><h2>Item details</h2><small>From the match — tap to edit</small></summary>
+        <summary><h2>All item details</h2><small>Tap to review or edit</small></summary>
         <label class="field"><span>Brand</span><input id="fBrand" type="text"></label>
         <label class="field"><span>Product name</span><input id="fName" type="text"></label>
         <div class="row2">
@@ -292,6 +341,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="research.js"></script>
+  <script src="web.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

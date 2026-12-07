@@ -1,6 +1,6 @@
 /* search-perch research scripts — all run in the browser, no API key.
  *  - Tesseract.js reads text on labels (brand names, model numbers)
- *  - ZXing reads UPC/EAN barcodes, which are then looked up on UPCitemdb's free endpoint
+ *  - ZXing reads UPC/EAN barcodes (looked up online afterwards by web.js)
  *  - MobileNet (TensorFlow.js) guesses what kind of object is in the photo
  * Each step is optional: if a library can't download or a step fails, research carries on.
  */
@@ -13,7 +13,6 @@ const Research = (() => {
     tf: 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js',
     mobilenet: 'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js'
   };
-  const UPC_LOOKUP = 'https://api.upcitemdb.com/prod/trial/lookup?upc=';
 
   // Brands commonly resold locally. Matched as whole words in label text.
   const BRANDS = `3M|Acer|Adidas|Aeron|Akai|Alienware|All-Clad|Amazon|Anker|Apple|Arc'teryx|Ariens|Arlo|Asics|Asus|Audio-Technica|Bang & Olufsen|Bauer|Bell|Bialetti|Big Agnes|Bissell|Black+Decker|Black & Decker|Blendtec|Bosch|Bose|Bowflex|Breville|Brother|Burberry|Burton|Calphalon|Callaway|Camelbak|Canon|Carhartt|Casio|Celestron|Champion|Char-Broil|Chicco|Coach|Coleman|Columbia|Converse|Corelle|Corsair|Cosori|Craftsman|Cricut|Crocs|Cuisinart|Danner|Dell|DeLonghi|DeWalt|Diamondback|Dji|Dooney & Bourke|Dr. Martens|Dremel|Dyson|Ecco|Echo|Eddie Bauer|Ego|Electrolux|Epson|Eufy|Evenflo|Fender|Fiesta|Fisher-Price|Fitbit|Fjallraven|Fossil|Frigidaire|Fujifilm|Garmin|GE|Gibson|Giant|Gibson|Google|GoPro|Graco|Greenworks|Gretsch|Gucci|Hamilton Beach|Harbor Freight|Hasbro|Hello Kitty|Herman Miller|Hisense|Hitachi|Hoka|Honda|Hoover|HP|Husqvarna|Hydro Flask|Hyperice|Ibanez|Igloo|IKEA|iRobot|Instant Pot|Jabra|Jansport|JBL|John Deere|Kate Spade|Keen|Kenmore|Keurig|KitchenAid|Kobalt|Korg|Kodak|Kohler|Kryptonite|La-Z-Boy|Le Creuset|Lego|Lenovo|Levi's|LG|Lifetime|Lodge|Logitech|Louis Vuitton|Lululemon|Mackie|Magic Chef|Makita|Marantz|Marmot|Marshall|Mattel|Maytag|Merrell|Michael Kors|Microsoft|Miele|Milwaukee|Minolta|Moen|Montblanc|Motorola|Mountain Hardwear|MSR|Nautilus|Nespresso|Nest|Netgear|New Balance|Nike|Nikon|Nintendo|Ninja|Nordictrack|Norelco|North Face|Nutribullet|Oakley|Olympus|Omega|Oneplus|Oster|Osprey|Panasonic|Patagonia|Peloton|Pentax|Philips|Pioneer|Pit Boss|Playstation|Polaroid|Porter-Cable|Prada|Presto|Pyrex|Rayban|Ray-Ban|Razer|Rei|Remington|Revlon|Ridgid|Roku|Roland|Rolex|Rossignol|Royal Doulton|Ryobi|Salomon|Samsonite|Samsung|Sanyo|Schwinn|Sealy|Seiko|Sennheiser|Sharp|Shark|Shimano|Shure|Simplehuman|Singer|Skil|Smeg|Snap-on|Sonos|Sony|Specialized|Stanley|Steelcase|Stihl|Sunbeam|Suunto|Taylor|Takamine|Technics|Teva|Thermos|Thule|Timberland|Toro|Toshiba|Traeger|Trek|T-fal|Tupperware|Ugg|Under Armour|Vans|Vera Bradley|Victorinox|Vitamix|Vizio|Weber|Western Digital|Whirlpool|Wilson|Wusthof|Xbox|Yamaha|Yeti|Yonex|Zojirushi|Zwilling`
@@ -131,12 +130,6 @@ const Research = (() => {
     ctx.drawImage(c, -c.width / 2, -c.height / 2);
     return r;
   }
-  async function lookupUpc(code) {
-    const res = await withTimeout(fetch(UPC_LOOKUP + encodeURIComponent(code)), 15000, 'Barcode lookup');
-    if (!res.ok) throw new Error(res.status === 429 ? 'Barcode lookup daily limit reached' : 'Barcode lookup failed');
-    const data = await res.json();
-    return (data.items || [])[0] || null;
-  }
 
   /* ---- what kind of object ---- */
   let mobilenetModel = null;
@@ -152,22 +145,13 @@ const Research = (() => {
 
   /* ---- orchestrate ---- */
   async function run(photos, hint, step) {
-    const out = { brands: [], models: [], labels: [], barcodes: [], upcItems: [], text: '', notes: [] };
+    const out = { brands: [], models: [], labels: [], barcodes: [], text: '', notes: [] };
     const canvases = [];
     for (const p of photos) canvases.push(await blobToCanvas(p.blob));
 
     step('barcode', 'run');
     try { out.barcodes = await readBarcodes(canvases); step('barcode', out.barcodes.length ? 'done' : 'skip', out.barcodes.length ? `Found barcode ${out.barcodes[0]}` : 'No barcode found'); }
     catch (e) { out.notes.push(e.message); step('barcode', 'skip', 'Barcode reader unavailable'); }
-
-    if (out.barcodes.length) {
-      step('lookup', 'run');
-      for (const code of out.barcodes.slice(0, 2)) {
-        try { const item = await lookupUpc(code); if (item) out.upcItems.push({ code, item }); }
-        catch (e) { out.notes.push(e.message); }
-      }
-      step('lookup', out.upcItems.length ? 'done' : 'skip', out.upcItems.length ? 'Barcode matched a product' : 'Barcode not in the free database');
-    } else step('lookup', 'skip', 'No barcode to look up');
 
     step('text', 'run');
     try {

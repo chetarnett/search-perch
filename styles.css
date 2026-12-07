@@ -253,3 +253,29 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
 .own-search { margin: 0 0 14px; }
 .alert.soft { background: var(--card); color: var(--muted); border: 1px solid var(--line); margin-bottom: 14px; }
 .match .found { font-size: 13.5px; color: var(--muted); margin: 6px 0; }
+
+/* v3 */
+.add-row.tight { margin-top: 0; }
+.btn.small.wide { width: 100%; margin-top: 6px; }
+.btn.link.inline { width: auto; min-height: 40px; padding: 0 6px; }
+.loc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 4px; }
+.price-show { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.price-show small { display: block; color: var(--muted); font-size: 13px; }
+.price-show b { font-size: 34px; letter-spacing: -0.02em; }
+#priceEdit { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.m-top { display: flex; gap: 12px; align-items: flex-start; }
+.m-img { flex: none; width: 92px; height: 92px; border-radius: 12px; object-fit: contain; background: #fff; border: 1px solid var(--line); }
+.m-img.yours { object-fit: cover; }
+.m-imgwrap { position: relative; flex: none; }
+.m-imgwrap small { position: absolute; left: 4px; bottom: 4px; font-size: 10px; font-weight: 700; background: rgba(0,0,0,.6); color: #fff; padding: 2px 6px; border-radius: 99px; }
+.m-top .rank { position: absolute; top: -6px; left: -6px; width: 24px; height: 24px; font-size: 12px; box-shadow: 0 0 0 2px var(--card); }
+.match h3 { font-size: 17px; }
+.m-price { font-weight: 700; color: var(--accent); margin: 4px 0 0; font-size: 15px; }
+.m-price.none { color: var(--muted); font-weight: 500; }
+.desc { font-size: 14.5px; margin: 10px 0 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.web-card .m-top { margin-bottom: 8px; }
+.web-card ul { list-style: none; padding: 0; margin: 6px 0 0; font-size: 14.5px; }
+.web-card li { padding: 5px 0; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+.web-card li span { color: var(--muted); flex: none; width: 96px; }
+.web-card .src { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
+.missing-field { margin-bottom: 12px; }
