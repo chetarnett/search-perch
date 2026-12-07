@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>search-perch</title>
+  <meta name="description" content="Snap a photo, find the product online, and build a Craigslist ad.">
+  <meta name="theme-color" content="#f6f3ec">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Perch">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" type="button" data-action="home" aria-label="search-perch home">
+      <img src="icons/icon-192.png" alt="" width="30" height="30">
+      <span>search<b>-perch</b></span>
+    </button>
+    <ol class="steps" aria-label="Progress">
+      <li data-step="photos">Photos</li>
+      <li data-step="matches">Match</li>
+      <li data-step="details">Details</li>
+      <li data-step="ad">Ad</li>
+    </ol>
+    <button class="icon-btn" type="button" data-action="settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    </button>
+  </header>
+
+  <main id="app">
+
+    <!-- SETTINGS -->
+    <section data-screen="setup" hidden>
+      <h1>Set up</h1>
+      <p class="lede">One-time setup. Everything is saved only on this device.</p>
+
+      <div class="card">
+        <label class="field">
+          <span>Claude API key</span>
+          <input id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">
+        </label>
+        <p class="hint">Used to identify your item and search the web. Get one at console.anthropic.com. Web search must be enabled for your API organization.</p>
+        <label class="field">
+          <span>Model</span>
+          <select id="model">
+            <option value="claude-haiku-5-5">Haiku (fastest, cheapest)</option>
+            <option value="claude-sonnet-5-5">Sonnet (recommended)</option>
+            <option value="claude-opus-5-5">Opus (most thorough)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>Ad defaults</h2>
+        <label class="field">
+          <span>Pickup area</span>
+          <input id="location" type="text" placeholder="Hillsboro, OR" autocomplete="address-level2">
+        </label>
+        <div class="field">
+          <span>Payment accepted</span>
+          <div class="chips" id="payments">
+            <button type="button" class="chip" data-val="Cash">Cash</button>
+            <button type="button" class="chip" data-val="Venmo">Venmo</button>
+            <button type="button" class="chip" data-val="Zelle">Zelle</button>
+            <button type="button" class="chip" data-val="PayPal">PayPal</button>
+            <button type="button" class="chip" data-val="Apple Cash">Apple Cash</button>
+          </div>
+        </div>
+        <div class="row2">
+          <label class="field">
+            <span>Ship via</span>
+            <select id="carrier">
+              <option>USPS</option><option>UPS</option><option>FedEx</option><option>USPS / UPS</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Ships within</span>
+            <select id="shipDays">
+              <option value="1">1 business day</option>
+              <option value="1–2">1–2 business days</option>
+              <option value="2–3">2–3 business days</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Email ads to (optional)</span>
+          <input id="email" type="email" inputmode="email" autocapitalize="off" placeholder="you@example.com">
+        </label>
+      </div>
+
+      <div class="actions sticky">
+        <button type="button" class="btn primary" data-action="save-settings">Save</button>
+      </div>
+    </section>
+
+    <!-- PHOTOS -->
+    <section data-screen="photos" hidden>
+      <h1>What are you selling?</h1>
+      <p class="lede">Add up to 7 photos. The first one is used to identify the item, so make it a clear shot of the whole thing (a label or model number helps).</p>
+
+      <div id="photoGrid" class="photo-grid"></div>
+
+      <label class="drop" id="dropZone">
+        <input id="photoInput" type="file" accept="image/*" multiple>
+        <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12c0 1.1.9 2 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>
+        <strong id="dropLabel">Take or choose photos</strong>
+        <small id="photoCount">0 of 7</small>
+      </label>
+
+      <label class="field">
+        <span>Anything you already know? <em>(optional)</em></span>
+        <input id="hint" type="text" placeholder="e.g. KitchenAid, model # on the bottom reads KSM150" autocomplete="off">
+      </label>
+
+      <div id="photoError" class="alert" hidden></div>
+
+      <div class="actions sticky">
+        <button type="button" class="btn primary" data-action="search" id="searchBtn" disabled>Find matches</button>
+        <button type="button" class="btn link" data-action="last-ad" id="lastAdBtn" hidden>Open my last ad</button>
+      </div>
+    </section>
+
+    <!-- SEARCHING -->
+    <section data-screen="searching" hidden>
+      <div class="searching">
+        <div class="perch-loader" aria-hidden="true"><span></span><span></span><span></span></div>
+        <h1 id="searchStatus">Looking closely at your photo…</h1>
+        <p class="lede">Searching stores and listings for matches and prices. This usually takes 20–60 seconds.</p>
+        <button type="button" class="btn ghost" data-action="cancel-search">Cancel</button>
+      </div>
+    </section>
+
+    <!-- MATCHES -->
+    <section data-screen="matches" hidden>
+      <h1>Which one is it?</h1>
+      <p class="lede" id="itemSummary"></p>
+      <div id="matchList" class="match-list"></div>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-action="manual">None of these — enter it myself</button>
+        <button type="button" class="btn link" data-action="back-photos">Back to photos</button>
+      </div>
+    </section>
+
+    <!-- DETAILS -->
+    <section data-screen="details" hidden>
+      <h1>A few quick taps</h1>
+      <p class="lede" id="detailsFor"></p>
+
+      <div class="card">
+        <h2>Condition <span class="req">required</span></h2>
+        <div class="chips big" id="condition">
+          <button type="button" class="chip" data-val="New with tags">New with tags</button>
+          <button type="button" class="chip" data-val="Like New">Like New</button>
+          <button type="button" class="chip" data-val="Good">Good</button>
+          <button type="button" class="chip" data-val="For Parts">For Parts</button>
+        </div>
+        <div class="seg" id="works" role="radiogroup" aria-label="Does it work?">
+          <button type="button" data-val="tested">Works, tested</button>
+          <button type="button" data-val="untested">Not tested</button>
+          <button type="button" data-val="broken">Doesn't work</button>
+          <button type="button" data-val="na">N/A</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="origBox"><span>Has original box / packaging</span></label>
+      </div>
+
+      <div class="card">
+        <h2>Flaws</h2>
+        <div class="chips" id="flawChips">
+          <button type="button" class="chip" data-val="No notable flaws">No notable flaws</button>
+          <button type="button" class="chip" data-val="Light scratches">Light scratches</button>
+          <button type="button" class="chip" data-val="Scuffs">Scuffs</button>
+          <button type="button" class="chip" data-val="Small dent">Small dent</button>
+          <button type="button" class="chip" data-val="Stains">Stains</button>
+          <button type="button" class="chip" data-val="Fading">Fading</button>
+          <button type="button" class="chip" data-val="Missing parts">Missing parts</button>
+          <button type="button" class="chip" data-val="Normal signs of use">Normal signs of use</button>
+        </div>
+        <label class="field">
+          <span>Where / details <em>(optional)</em></span>
+          <input id="flawText" type="text" placeholder="e.g. scratch on left side, missing one knob">
+        </label>
+      </div>
+
+      <div class="card">
+        <h2>What's included</h2>
+        <div id="included" class="checklist"></div>
+        <div class="add-row">
+          <input id="addIncluded" type="text" placeholder="Add an item (charger, manual…)">
+          <button type="button" class="btn small" data-action="add-included">Add</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Price</h2>
+        <div class="price-row">
+          <span class="dollar">$</span>
+          <input id="price" type="number" inputmode="decimal" min="0" step="1" placeholder="0">
+        </div>
+        <input id="priceRange" type="range" min="0" max="500" step="1" aria-label="Price slider">
+        <div class="presets" id="pricePresets"></div>
+        <p class="hint" id="priceBasis"></p>
+        <details id="compsBox" hidden>
+          <summary>Listings we found</summary>
+          <ul id="compsList" class="comps"></ul>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>Shipping &amp; pickup</h2>
+        <label class="toggle"><input type="checkbox" id="offerPickup"><span>Local pickup near <b id="pickupWhere"></b></span></label>
+        <label class="toggle"><input type="checkbox" id="offerShipping"><span>Will ship (<span id="shipSummary"></span>)</span></label>
+        <p class="hint">Change the area, carrier and payment options in Settings (top-right button).</p>
+      </div>
+
+      <details class="card" id="itemDetails">
+        <summary><h2>Item details</h2><small>From the match — tap to edit</small></summary>
+        <label class="field"><span>Brand</span><input id="fBrand" type="text"></label>
+        <label class="field"><span>Product name</span><input id="fName" type="text"></label>
+        <div class="row2">
+          <label class="field"><span>Model #</span><input id="fModel" type="text"></label>
+          <label class="field"><span>Year</span><input id="fYear" type="text" inputmode="numeric"></label>
+        </div>
+        <label class="field"><span>Key feature, size or color (for the title)</span><input id="fKey" type="text"></label>
+        <label class="field"><span>Color / material</span><input id="fColor" type="text"></label>
+        <label class="field"><span>Size / dimensions</span><input id="fSize" type="text" placeholder="L x W x H, clothing size, capacity"></label>
+      </details>
+
+      <div id="detailsError" class="alert" hidden></div>
+      <div class="actions sticky">
+        <button type="button" class="btn primary" data-action="build-ad">Build my ad</button>
+      </div>
+    </section>
+
+    <!-- AD -->
+    <section data-screen="ad" hidden>
+      <h1>Your ad is ready</h1>
+      <p class="lede">Edit anything below. Photos aren't included in the text. Add them on Craigslist, or use "Share photos".</p>
+
+      <div class="card">
+        <label class="field">
+          <span>Posting title <small id="titleCount"></small></span>
+          <input id="adTitle" type="text">
+        </label>
+        <label class="field">
+          <span>Price</span>
+          <input id="adPrice" type="text" inputmode="decimal">
+        </label>
+        <label class="field">
+          <span>Description</span>
+          <textarea id="adBody" rows="18"></textarea>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn primary" data-action="copy-all">Copy full ad</button>
+        <div class="row2">
+          <button type="button" class="btn ghost" data-action="copy-title">Copy title</button>
+          <button type="button" class="btn ghost" data-action="copy-body">Copy description</button>
+        </div>
+        <button type="button" class="btn ghost" data-action="email">Email ad</button>
+        <button type="button" class="btn ghost" data-action="share-photos" id="sharePhotosBtn">Share photos</button>
+        <button type="button" class="btn link" data-action="back-details">Back to details</button>
+        <button type="button" class="btn link" data-action="new-item">Start a new item</button>
+      </div>
+    </section>
+
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
