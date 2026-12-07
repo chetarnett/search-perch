@@ -1,31 +1,31 @@
 # search-perch
 
-Snap a photo of something you want to sell. search-perch identifies it, searches the web for up to 5 matching products with resale prices, asks a few quick questions, and writes a Craigslist ad you can copy or email.
+Snap a photo of something you want to sell. search-perch reads the item's label and barcode on your phone, suggests up to 5 matches with one-tap price searches, asks a few quick questions, and writes a Craigslist ad you can copy or email.
+
+No API key, no account and no cost. Everything runs in the phone's browser.
 
 ## How it works
 
-1. **Photos**: add up to 7 (camera or library). The first one, the "main" photo, plus the next two are used to identify the item.
-2. **Match**: Claude (vision + web search) returns up to 5 candidate products with used and new prices, comparable listings, and source links. Tap the right one, or enter the details yourself.
-3. **Details**: one tap for condition, then flaws, what's included, price (Quick sale / Fair / Top, based on the listings found, adjusted for condition), and shipping or pickup.
-4. **Ad**: an editable title (with a 70-character Craigslist counter), price and description. You can copy the full ad, the title only or the description only, email it, or share the photos to Photos or AirDrop.
+1. **Photos**: add up to 7. For the best match, include a close-up of the brand label, model sticker or barcode.
+2. **Research**: scripts run on the phone:
+   - **Barcode reader** (ZXing): finds UPC/EAN barcodes and looks them up in UPCitemdb's free database, which returns the product name, model, color, size and store prices.
+   - **Text reader** (Tesseract.js): reads brand names and model numbers off labels.
+   - **Object recognizer** (MobileNet / TensorFlow.js): guesses what kind of thing it is ("stand mixer", "backpack").
+3. **Match**: up to 5 candidates built from what was found. Each one has one-tap **eBay sold**, **Facebook Marketplace**, **Craigslist** and **Google** searches so you can confirm it. You can also type what it is yourself, or use Google Lens or the iPhone Photos app's Look Up.
+4. **Details**: condition, whether it works, flaws, what's included, and delivery (**Pickup only**, **Pickup or ship**, or **Ship only**). For the price, tap a price search, type a few prices you see, and you get Quick sale, Fair and Top suggestions that adjust for condition.
+5. **Ad**: an editable title (with a 70-character counter), price and description. You can copy it, email it, or share the photos.
 
 ## Put it on GitHub Pages
 
 1. Create a new **public** repository on GitHub named `search-perch`.
-2. Upload every file in this folder, including `.nojekyll` and the `icons/` folder (**Add file → Upload files**, then drag them in).
+2. Upload every file in this folder, including `.nojekyll` and the `icons/` folder.
 3. Go to **Settings → Pages**, set **Source: Deploy from a branch**, branch **main**, folder **/ (root)**, and save.
-4. After a minute the site is live at `https://<your-username>.github.io/search-perch/`.
-5. On your iPhone, open that address in Safari, tap **Share → Add to Home Screen**, and it opens like an app.
-
-## First-time setup (on the phone)
-
-- **Claude API key**: create one at <https://console.anthropic.com>. The key is stored only in your browser's local storage on that device. It is never put in the repository, so don't add it to any file.
-- **Web search** must be enabled for your API organization in the Claude Console. Each search uses web-search credits plus model tokens, usually a few cents per item.
-- Set your pickup area, accepted payments, carrier and shipping time once. They fill in every ad.
+4. The site goes live at `https://<your-username>.github.io/search-perch/`.
+5. On your iPhone, open it in Safari, then tap **Share → Add to Home Screen**.
 
 ## Notes
 
-- Everything runs in the browser. There's no server, and no data goes anywhere except the Anthropic API.
-- The default model is Sonnet. Haiku is cheaper and faster. Opus is more thorough on hard-to-identify items. You can change it in Settings.
-- If the API ever renames the web-search tool version, update `web_search_20250305` in `app.js`.
-- Your last ad is saved on the device ("Open my last ad" on the start screen), so switching apps won't lose it.
+- The first research run downloads the reading and recognition tools (about 25 MB) from the jsDelivr CDN. After that they're cached, so use Wi-Fi the first time.
+- UPCitemdb's free lookup allows about 100 lookups a day. If a barcode isn't in its database, the barcode number itself is used as a search, and eBay and Google both find products by number.
+- Settings (top right) hold your pickup area, Craigslist site (`portland` covers Hillsboro), payment methods, carrier, shipping time and default delivery option.
+- Your last research and your last ad are saved on the phone, so switching to Safari tabs to check prices won't lose your place.

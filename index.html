@@ -38,23 +38,7 @@
     <!-- SETTINGS -->
     <section data-screen="setup" hidden>
       <h1>Set up</h1>
-      <p class="lede">One-time setup. Everything is saved only on this device.</p>
-
-      <div class="card">
-        <label class="field">
-          <span>Claude API key</span>
-          <input id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">
-        </label>
-        <p class="hint">Used to identify your item and search the web. Get one at console.anthropic.com. Web search must be enabled for your API organization.</p>
-        <label class="field">
-          <span>Model</span>
-          <select id="model">
-            <option value="claude-haiku-5-5">Haiku (fastest, cheapest)</option>
-            <option value="claude-sonnet-5-5">Sonnet (recommended)</option>
-            <option value="claude-opus-5-5">Opus (most thorough)</option>
-          </select>
-        </label>
-      </div>
+      <p class="lede">Defaults that fill in every ad. Saved only on this device.</p>
 
       <div class="card">
         <h2>Ad defaults</h2>
@@ -62,6 +46,11 @@
           <span>Pickup area</span>
           <input id="location" type="text" placeholder="Hillsboro, OR" autocomplete="address-level2">
         </label>
+        <label class="field">
+          <span>Craigslist site</span>
+          <input id="clSite" type="text" autocapitalize="off" spellcheck="false" placeholder="portland">
+        </label>
+        <p class="hint">The part before .craigslist.org for your area (Hillsboro is in "portland"). Used for price-check searches.</p>
         <div class="field">
           <span>Payment accepted</span>
           <div class="chips" id="payments">
@@ -89,6 +78,14 @@
           </label>
         </div>
         <label class="field">
+          <span>Default delivery</span>
+          <select id="delivery_default">
+            <option value="pickup">Local pickup only</option>
+            <option value="both">Pickup or shipping</option>
+            <option value="ship">Shipping only</option>
+          </select>
+        </label>
+        <label class="field">
           <span>Email ads to (optional)</span>
           <input id="email" type="email" inputmode="email" autocapitalize="off" placeholder="you@example.com">
         </label>
@@ -102,7 +99,7 @@
     <!-- PHOTOS -->
     <section data-screen="photos" hidden>
       <h1>What are you selling?</h1>
-      <p class="lede">Add up to 7 photos. The first one is used to identify the item, so make it a clear shot of the whole thing (a label or model number helps).</p>
+      <p class="lede">Add up to 7 photos. For the best match, include a close-up of the brand label, model sticker or barcode. Text and barcodes are read right on your phone.</p>
 
       <div id="photoGrid" class="photo-grid"></div>
 
@@ -121,7 +118,8 @@
       <div id="photoError" class="alert" hidden></div>
 
       <div class="actions sticky">
-        <button type="button" class="btn primary" data-action="search" id="searchBtn" disabled>Find matches</button>
+        <button type="button" class="btn primary" data-action="search" id="searchBtn" disabled>Research this item</button>
+        <button type="button" class="btn link" data-action="resume" id="resumeBtn" hidden>Resume last research</button>
         <button type="button" class="btn link" data-action="last-ad" id="lastAdBtn" hidden>Open my last ad</button>
       </div>
     </section>
@@ -130,8 +128,9 @@
     <section data-screen="searching" hidden>
       <div class="searching">
         <div class="perch-loader" aria-hidden="true"><span></span><span></span><span></span></div>
-        <h1 id="searchStatus">Looking closely at your photo…</h1>
-        <p class="lede">Searching stores and listings for matches and prices. This usually takes 20–60 seconds.</p>
+        <h1 id="searchStatus">Researching your item…</h1>
+        <ul class="progress" id="progressList"></ul>
+        <p class="lede">Runs on your phone. The first time takes longer while the tools download (about 25 MB); after that they're cached.</p>
         <button type="button" class="btn ghost" data-action="cancel-search">Cancel</button>
       </div>
     </section>
@@ -140,6 +139,11 @@
     <section data-screen="matches" hidden>
       <h1>Which one is it?</h1>
       <p class="lede" id="itemSummary"></p>
+      <div id="researchNote" class="alert soft" hidden></div>
+      <div class="add-row own-search">
+        <input id="ownQuery" type="text" placeholder="Or type what it is (brand + model)">
+        <button type="button" class="btn small" data-action="own-search">Add</button>
+      </div>
       <div id="matchList" class="match-list"></div>
       <div class="actions">
         <button type="button" class="btn ghost" data-action="manual">None of these — enter it myself</button>
@@ -198,6 +202,16 @@
 
       <div class="card">
         <h2>Price</h2>
+        <p class="hint">Check what it sells for:</p>
+        <div class="links" id="priceLinks"></div>
+        <label class="field">
+          <span>Prices you saw <em>(sold or listed, any order)</em></span>
+          <input id="compPrices" type="text" placeholder="e.g. 180, 220, 250" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>New / retail price <em>(optional)</em></span>
+          <input id="newPrice" type="text" inputmode="decimal" placeholder="e.g. 449" autocomplete="off">
+        </label>
         <div class="price-row">
           <span class="dollar">$</span>
           <input id="price" type="number" inputmode="decimal" min="0" step="1" placeholder="0">
@@ -206,16 +220,20 @@
         <div class="presets" id="pricePresets"></div>
         <p class="hint" id="priceBasis"></p>
         <details id="compsBox" hidden>
-          <summary>Listings we found</summary>
+          <summary>Offers found for this barcode</summary>
           <ul id="compsList" class="comps"></ul>
         </details>
       </div>
 
       <div class="card">
         <h2>Shipping &amp; pickup</h2>
-        <label class="toggle"><input type="checkbox" id="offerPickup"><span>Local pickup near <b id="pickupWhere"></b></span></label>
-        <label class="toggle"><input type="checkbox" id="offerShipping"><span>Will ship (<span id="shipSummary"></span>)</span></label>
-        <p class="hint">Change the area, carrier and payment options in Settings (top-right button).</p>
+        <div class="seg seg3" id="delivery" role="radiogroup" aria-label="Delivery">
+          <button type="button" data-val="pickup">Pickup only</button>
+          <button type="button" data-val="both">Pickup or ship</button>
+          <button type="button" data-val="ship">Ship only</button>
+        </div>
+        <p class="hint" id="deliverySummary"></p>
+        <p class="hint">Change the area, carrier, payment options and default in Settings (top-right button).</p>
       </div>
 
       <details class="card" id="itemDetails">
@@ -273,6 +291,7 @@
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="research.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

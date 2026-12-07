@@ -146,6 +146,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .chips.flash .chip { border-color: var(--amber); }
 
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; margin-bottom: 12px; }
+.seg.seg3 { grid-template-columns: repeat(3, 1fr); margin-bottom: 0; }
 .seg button { font: 500 13.5px/1.15 inherit; border: 0; background: none; color: var(--ink); padding: 9px 4px; border-radius: 9px; min-height: 42px; cursor: pointer; }
 .seg button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; color: var(--accent); }
 
@@ -237,3 +238,18 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 34px; marg
 @media (min-width: 700px) {
   .photo-grid { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* research */
+.progress { list-style: none; padding: 0; margin: 0 auto 18px; max-width: 300px; text-align: left; }
+.progress li { padding: 7px 0 7px 30px; position: relative; color: var(--muted); }
+.progress li::before { content: ""; position: absolute; left: 4px; top: 11px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); }
+.progress li.run { color: var(--ink); font-weight: 600; }
+.progress li.run::before { border-color: var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+.progress li.done::before { content: "✓"; border: 0; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: grid; place-items: center; width: 18px; height: 18px; top: 9px; }
+.progress li.skip::before { content: "–"; border: 0; display: grid; place-items: center; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.links { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.links a { font-size: 14px; font-weight: 600; text-decoration: none; padding: 9px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); min-height: 40px; display: inline-flex; align-items: center; }
+.own-search { margin: 0 0 14px; }
+.alert.soft { background: var(--card); color: var(--muted); border: 1px solid var(--line); margin-bottom: 14px; }
+.match .found { font-size: 13.5px; color: var(--muted); margin: 6px 0; }

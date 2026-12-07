@@ -1,6 +1,7 @@
 /* search-perch — photo → product match → Craigslist ad
- * Runs entirely in the browser. The only network call is to the Anthropic API
- * (vision + web search), using the key the user saves in Settings.
+ * Runs entirely in the browser with no API key. Research happens in research.js
+ * (on-device text, barcode and object recognition); prices come from one-tap
+ * searches on eBay sold listings, Marketplace and Craigslist.
  */
 'use strict';
 
@@ -8,19 +9,19 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 const MAX_PHOTOS = 7;
-const API_PHOTOS = 3;          // how many photos are sent for identification
-const API_MAX_EDGE = 1568;     // Claude's recommended max image edge
+const MAX_EDGE = 2000;         // photos are downscaled to this for speed and memory
 const TITLE_LIMIT = 70;        // Craigslist posting-title limit
 const SETTINGS_KEY = 'searchPerch.settings';
 const LAST_AD_KEY = 'searchPerch.lastAd';
+const LAST_RESEARCH_KEY = 'searchPerch.lastResearch';
 
 const DEFAULTS = {
-  apiKey: '',
-  model: 'claude-sonnet-5-5',
   location: 'Hillsboro, OR',
+  clSite: 'portland',
   payments: ['Cash', 'Venmo', 'Zelle'],
   carrier: 'USPS',
   shipDays: '1–2',
+  delivery: 'both',
   email: ''
 };
 
@@ -32,7 +33,7 @@ const state = {
   included: [],      // [{label, on}]
   pricing: null,     // {low, mid, high, newPrice, n}
   pricePreset: null,
-  abort: null
+  runId: 0
 };
 
 /* ---------- storage ---------- */
@@ -89,21 +90,21 @@ function show(name) {
 
 /* ---------- settings screen ---------- */
 function fillSettingsForm() {
-  $('#apiKey').value = settings.apiKey;
-  $('#model').value = settings.model;
   $('#location').value = settings.location;
+  $('#clSite').value = settings.clSite;
   $('#carrier').value = settings.carrier;
   $('#shipDays').value = settings.shipDays;
   $('#email').value = settings.email;
+  $('#delivery_default').value = settings.delivery;
   $$('#payments .chip').forEach(c => c.classList.toggle('on', settings.payments.includes(c.dataset.val)));
 }
 function readSettingsForm() {
-  settings.apiKey = $('#apiKey').value.trim();
-  settings.model = $('#model').value;
   settings.location = clean($('#location').value) || DEFAULTS.location;
+  settings.clSite = $('#clSite').value.toLowerCase().replace(/[^a-z0-9-]/g, '') || DEFAULTS.clSite;
   settings.carrier = $('#carrier').value;
   settings.shipDays = $('#shipDays').value;
   settings.email = $('#email').value.trim();
+  settings.delivery = $('#delivery_default').value;
   settings.payments = $$('#payments .chip.on').map(c => c.dataset.val);
   saveSettings();
 }
@@ -123,15 +124,14 @@ async function prepareImage(file) {
   try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch { src = await loadImageEl(file); }
   const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight;
-  const scale = Math.min(1, API_MAX_EDGE / Math.max(w, h));
+  const scale = Math.min(1, MAX_EDGE / Math.max(w, h));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
   canvas.getContext('2d').drawImage(src, 0, 0, canvas.width, canvas.height);
   if (src.close) src.close();
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-  const blob = await (await fetch(dataUrl)).blob();
-  return { blob, base64: dataUrl.split(',')[1] };
+  const blob = await new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.85));
+  return { blob };
 }
 async function addFiles(fileList) {
   const files = [...fileList];
@@ -139,8 +139,8 @@ async function addFiles(fileList) {
   for (const f of files) {
     if (state.photos.length >= MAX_PHOTOS) { skipped++; continue; }
     try {
-      const { blob, base64 } = await prepareImage(f);
-      state.photos.push({ id: Date.now() + Math.random(), blob, base64, url: URL.createObjectURL(blob) });
+      const { blob } = await prepareImage(f);
+      state.photos.push({ id: Date.now() + Math.random(), blob, url: URL.createObjectURL(blob) });
     } catch {
       toast("Couldn't read one of those photos");
     }
@@ -166,188 +166,149 @@ function renderPhotos() {
   $('#sharePhotosBtn').hidden = n === 0;
 }
 
-/* ---------- Claude API ---------- */
-function buildPrompt() {
-  const hint = clean($('#hint').value);
-  return `You are helping someone sell a used item on Craigslist near ${settings.location}.
-
-The attached photo(s) show the item for sale${hint ? `. The seller adds: "${hint}"` : ''}.
-
-1. Identify the item as precisely as you can from the photos (brand, product line, model, model number, year, color, material, size). Read any visible labels, logos or model numbers.
-2. Use web search to find the exact product online. Look for official product/spec pages and for current resale prices (eBay sold listings, Facebook Marketplace, Craigslist, Mercari, Poshmark, OfferUp, etc.) and the current or original retail price.
-3. Return up to 5 candidate products, best match first. If you are confident, fewer is fine. Different variants/models count as separate candidates.
-
-Reply with ONLY a JSON object in a \`\`\`json code block, no other text, using this shape:
-{
-  "item_summary": "One sentence describing what you see in the photo.",
-  "matches": [
-    {
-      "brand": "string",
-      "product_name": "string (without the brand)",
-      "model": "model number or empty string",
-      "year": "release year or empty string",
-      "category": "string",
-      "key_feature": "short title phrase: the most selling-relevant feature, size or color (max 5 words)",
-      "color_material": "e.g. Matte black / aluminum",
-      "size_dimensions": "exact L x W x H, clothing size, or capacity with units, if known",
-      "typical_included": ["the item itself", "other things normally in the box"],
-      "confidence": "high | medium | low",
-      "why": "one short sentence on why this matches the photo",
-      "new_price": number or null,
-      "used_price_low": number or null,
-      "used_price_high": number or null,
-      "comps": [ { "title": "listing title", "price": number, "condition": "used/new/etc", "source": "site name", "url": "https://..." } ],
-      "source_urls": ["https://... product or spec page"]
-    }
-  ]
+/* ---------- research ---------- */
+function researchLinks(q) {
+  const e = encodeURIComponent(q);
+  const cl = settings.clSite || DEFAULTS.clSite;
+  return [
+    ['eBay sold', `https://www.ebay.com/sch/i.html?_nkw=${e}&LH_Sold=1&LH_Complete=1`],
+    ['Marketplace', `https://www.facebook.com/marketplace/search/?query=${e}`],
+    ['Craigslist', `https://${cl}.craigslist.org/search/sss?query=${e}`],
+    ['Google', `https://www.google.com/search?q=${e}`],
+    ['Shopping', `https://www.google.com/search?tbm=shop&q=${e}`]
+  ];
 }
-Prices are US dollars as plain numbers. Include up to 6 comps per match from real listings you found. Never invent URLs; only use URLs that appeared in your search results.`;
-}
+const linkHtml = (links) => links.map(([label, url]) =>
+  `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`).join('');
 
-async function callClaude(body, signal) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    signal,
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': settings.apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify(body)
-  });
-  let data = null;
-  try { data = await res.json(); } catch {}
-  if (!res.ok) {
-    const msg = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 401) throw new Error('Your API key was rejected. Check it in Settings.');
-    if (res.status === 429) throw new Error('Rate limited by the API. Wait a minute and try again.');
-    if (res.status === 529) throw new Error('The API is overloaded right now. Try again shortly.');
-    if (/web.?search/i.test(msg)) throw new Error('Web search is not enabled for your API key. Turn it on in the Claude Console (Settings → Privacy / tools), then retry. Details: ' + msg);
-    throw new Error(msg);
-  }
-  return data;
-}
+const titleCase = (s) => String(s || '').replace(/\b[a-z]/g, c => c.toUpperCase());
 
-function extractJson(text) {
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidates = [];
-  if (fence) candidates.push(fence[1]);
-  const a = text.indexOf('{'), b = text.lastIndexOf('}');
-  if (a > -1 && b > a) candidates.push(text.slice(a, b + 1));
-  for (const c of candidates) {
-    try { return JSON.parse(c); } catch {}
-  }
-  throw new Error("Couldn't read the search results. Try again, or add a hint like the brand.");
-}
-
-function normalizeMatch(m) {
-  const comps = (Array.isArray(m.comps) ? m.comps : [])
-    .map(c => ({ title: clean(c.title), price: num(c.price), condition: clean(c.condition), source: clean(c.source), url: safeUrl(c.url) }))
-    .filter(c => c.title || c.price)
-    .slice(0, 8);
+function makeMatch(m) {
   return {
-    brand: clean(m.brand),
-    product_name: clean(m.product_name),
-    model: clean(m.model),
-    year: clean(m.year),
-    category: clean(m.category),
-    key_feature: clean(m.key_feature),
-    color_material: clean(m.color_material),
-    size_dimensions: clean(m.size_dimensions),
-    typical_included: (Array.isArray(m.typical_included) ? m.typical_included : []).map(clean).filter(Boolean).slice(0, 10),
-    confidence: ['high', 'medium', 'low'].includes(String(m.confidence).toLowerCase()) ? String(m.confidence).toLowerCase() : 'medium',
-    why: clean(m.why),
-    new_price: num(m.new_price),
-    used_price_low: num(m.used_price_low),
-    used_price_high: num(m.used_price_high),
-    comps,
-    source_urls: (Array.isArray(m.source_urls) ? m.source_urls : []).map(safeUrl).filter(Boolean).slice(0, 4)
+    brand: clean(m.brand), product_name: clean(m.product_name), model: clean(m.model), year: clean(m.year),
+    key_feature: clean(m.key_feature), color_material: clean(m.color_material), size_dimensions: clean(m.size_dimensions),
+    typical_included: m.typical_included || [], query: clean(m.query), found: m.found || '',
+    offers: m.offers || [], new_price: num(m.new_price), source: m.source || ''
   };
 }
+function fromUpc(code, it) {
+  const offers = (it.offers || [])
+    .map(o => ({ title: clean(o.title), price: num(o.price), source: clean(o.merchant), url: safeUrl(o.link), condition: clean(o.condition) }))
+    .filter(o => o.price).slice(0, 8);
+  const newPrices = offers.filter(o => !o.condition || /new/i.test(o.condition)).map(o => o.price).sort((a, b) => a - b);
+  const brand = clean(it.brand);
+  let name = clean(it.title);
+  if (brand && name.toLowerCase().startsWith(brand.toLowerCase())) name = clean(name.slice(brand.length));
+  let key = '';
+  const dash = name.match(/^(.*\S)\s+[-–|]\s+([^-–|]{2,30})$/);
+  if (dash) { name = dash[1]; key = dash[2]; }
+  return makeMatch({
+    brand, product_name: name, model: it.model, color_material: titleCase(it.color), key_feature: key || titleCase(it.color),
+    size_dimensions: clean(it.dimension) || clean(it.size),
+    query: clean(it.title) || code, offers, source: 'barcode',
+    new_price: newPrices.length ? newPrices[Math.floor(newPrices.length / 2)] : (num(it.highest_recorded_price) || null),
+    found: `Matched barcode ${code}`
+  });
+}
+function buildCandidates(r, hint) {
+  const out = [], seen = new Set();
+  const push = (m) => {
+    const k = m.query.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!k || seen.has(k)) return;
+    seen.add(k); out.push(m);
+  };
+  const readOn = (list) => `Read on label: ${list.map(x => `“${x}”`).join(', ')}`;
+  const looks = (l) => `Photo looks like: ${l.label} (${Math.round(l.probability * 100)}%)`;
+  const brand = r.brands[0] || '', model = r.models[0] || '', label = r.labels[0];
 
-async function identify(signal) {
-  const content = state.photos.slice(0, API_PHOTOS).map(p => ({
-    type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.base64 }
-  }));
-  content.push({ type: 'text', text: buildPrompt() });
-  const messages = [{ role: 'user', content }];
-  const tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 8 }];
+  r.upcItems.forEach(({ code, item }) => push(fromUpc(code, item)));
 
-  for (let round = 0; round < 4; round++) {
-    const res = await callClaude({ model: settings.model, max_tokens: 8000, tools, messages }, signal);
-    if (res.stop_reason === 'pause_turn') {
-      messages.push({ role: 'assistant', content: res.content });
-      setStatus('Still digging through listings…');
-      continue;
-    }
-    const text = (res.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-    const parsed = extractJson(text);
-    const matches = (Array.isArray(parsed.matches) ? parsed.matches : []).map(normalizeMatch)
-      .filter(m => m.brand || m.product_name).slice(0, 5);
-    return { item_summary: clean(parsed.item_summary), matches };
+  if (hint) {
+    const hb = Research.findBrands(hint)[0] || '';
+    const extra = model && !hint.toUpperCase().includes(model) ? ' ' + model : '';
+    push(makeMatch({
+      brand: hb, product_name: clean(hb ? hint.replace(new RegExp(hb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '') : hint),
+      model: extra.trim(), query: hint + extra, found: 'From your note' + (extra ? ` + model read on label` : '')
+    }));
   }
-  throw new Error('The search took too long. Try again.');
+  if (brand && model) push(makeMatch({ brand, model, product_name: label ? titleCase(label.label) : '', query: `${brand} ${model}`, found: readOn([brand, model]) }));
+  r.barcodes.filter(c => !r.upcItems.some(u => u.code === c)).forEach(code =>
+    push(makeMatch({ product_name: brand ? '' : 'Item', brand, query: code, found: `Barcode ${code} (not in the free database, but eBay and Google search by number)` })));
+  if (brand && label) push(makeMatch({ brand, product_name: titleCase(label.label), query: `${brand} ${label.label}`, found: `${readOn([brand])} · ${looks(label)}` }));
+  r.models.forEach(m => push(makeMatch({ brand, model: m, query: brand ? `${brand} ${m}` : m, found: readOn([m]) })));
+  r.brands.slice(1).forEach(b => label && push(makeMatch({ brand: b, product_name: titleCase(label.label), query: `${b} ${label.label}`, found: `${readOn([b])} · ${looks(label)}` })));
+  r.labels.forEach(l => push(makeMatch({ brand, product_name: titleCase(l.label), query: brand ? `${brand} ${l.label}` : l.label, found: looks(l) })));
+  if (brand && !out.length) push(makeMatch({ brand, query: brand, found: readOn([brand]) }));
+  return out.slice(0, 5);
 }
 
-/* ---------- search flow ---------- */
-const STATUS_LINES = [
-  'Looking closely at your photo…',
-  'Reading labels and model numbers…',
-  'Searching stores for the exact product…',
-  'Checking what similar ones sold for…',
-  'Comparing prices…',
-  'Almost there…'
+const STEPS = [
+  ['barcode', 'Scanning for barcodes'],
+  ['lookup', 'Looking up barcode'],
+  ['text', 'Reading labels and model numbers'],
+  ['classify', 'Recognizing the object']
 ];
-let statusTimer;
-function setStatus(t) { $('#searchStatus').textContent = t; }
+function renderProgress() {
+  $('#progressList').innerHTML = STEPS.map(([k, label]) => `<li data-k="${k}">${esc(label)}</li>`).join('');
+}
+function stepUpdate(k, status, text) {
+  const li = $(`#progressList li[data-k="${k}"]`);
+  if (!li) return;
+  li.className = status;
+  if (text) li.textContent = text;
+}
 
-async function runSearch() {
+async function runResearch() {
   showError('#photoError', '');
-  if (!settings.apiKey) {
-    fillSettingsForm(); show('setup');
-    toast('Add your Claude API key first');
-    return;
-  }
+  const runId = ++state.runId;
+  renderProgress();
+  $('#searchStatus').textContent = 'Researching your item…';
   show('searching');
-  let i = 0;
-  setStatus(STATUS_LINES[0]);
-  statusTimer = setInterval(() => { i = Math.min(i + 1, STATUS_LINES.length - 1); setStatus(STATUS_LINES[i]); }, 7000);
-  state.abort = new AbortController();
+  const hint = clean($('#hint').value);
   try {
-    state.result = await identify(state.abort.signal);
+    const r = await Research.run(state.photos, hint, (k, st, txt) => { if (runId === state.runId) stepUpdate(k, st, txt); });
+    if (runId !== state.runId) return; // cancelled
+    state.result = { matches: buildCandidates(r, hint), raw: { brands: r.brands, models: r.models, labels: r.labels, barcodes: r.barcodes }, notes: r.notes };
+    try { localStorage.setItem(LAST_RESEARCH_KEY, JSON.stringify(state.result)); } catch {}
     renderMatches();
     show('matches');
   } catch (e) {
+    if (runId !== state.runId) return;
     show('photos');
-    if (e.name !== 'AbortError') {
-      showError('#photoError', e.message === 'Failed to fetch'
-        ? "Couldn't reach the API. Check your connection and try again."
-        : e.message);
-    }
-  } finally {
-    clearInterval(statusTimer);
-    state.abort = null;
+    showError('#photoError', 'Research failed: ' + e.message);
   }
 }
 
+function addOwnSearch() {
+  const q = clean($('#ownQuery').value);
+  if (!q) { $('#ownQuery').focus(); return; }
+  const b = Research.findBrands(q)[0] || '';
+  const m = makeMatch({ brand: b, product_name: b ? clean(q.replace(new RegExp(b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '')) : q, query: q, found: 'Your search' });
+  state.result ||= { matches: [], raw: { brands: [], models: [], labels: [], barcodes: [] }, notes: [] };
+  state.result.matches = [m, ...state.result.matches.filter(x => x.query.toLowerCase() !== q.toLowerCase())].slice(0, 5);
+  $('#ownQuery').value = '';
+  renderMatches();
+}
+
 function renderMatches() {
-  const { item_summary, matches } = state.result;
-  $('#itemSummary').textContent = item_summary
-    ? `We see: ${item_summary} Tap the closest match.`
-    : 'Tap the closest match.';
+  const { matches, raw, notes } = state.result;
+  const bits = [];
+  if (raw.labels?.[0]) bits.push(`it looks like a ${raw.labels[0].label}`);
+  if (raw.brands?.length || raw.models?.length) bits.push(`we read ${[...raw.brands, ...raw.models].map(x => `“${x}”`).join(', ')}`);
+  $('#itemSummary').textContent = (bits.length ? `From your photos, ${bits.join(' and ')}. ` : '') +
+    'Tap a search to check it, then tap "This is it" on the right one.';
+  const unavailable = (notes || []).filter(n => /download|unavailable|timed out|limit/i.test(n));
+  $('#researchNote').hidden = !unavailable.length;
+  $('#researchNote').textContent = unavailable.length ? 'Some tools didn’t run (' + unavailable.join('; ') + '). Matches may be thinner; you can type what it is above.' : '';
+
   if (!matches.length) {
-    $('#matchList').innerHTML = `<div class="card"><p>No confident matches found. Try a clearer photo of a label or model number, add a hint, or enter the details yourself.</p></div>`;
+    $('#matchList').innerHTML = `<div class="card"><p>Nothing readable in the photos. Type what it is above (brand + model works best), add a close-up of the label and research again, or try a photo search with <a href="https://lens.google.com/" target="_blank" rel="noopener noreferrer">Google Lens ↗</a>.</p></div>`;
     return;
   }
   $('#matchList').innerHTML = matches.map((m, i) => {
-    const name = [m.brand, m.product_name].filter(Boolean).join(' ');
-    const sub = [m.model && `Model ${m.model}`, m.year, m.key_feature].filter(Boolean).join(' · ');
-    const used = m.used_price_low && m.used_price_high
-      ? `Used ${money(m.used_price_low)}–${money(m.used_price_high)}`
-      : (m.used_price_low || m.used_price_high) ? `Used ~${money(m.used_price_low || m.used_price_high)}` : '';
-    const links = [...m.source_urls, ...m.comps.map(c => c.url).filter(Boolean)]
-      .filter((u, j, arr) => arr.indexOf(u) === j).slice(0, 3);
+    const name = [m.brand, m.product_name, m.model && !m.product_name.toUpperCase().includes(m.model.toUpperCase()) && m.source !== 'barcode' ? m.model : ''].filter(Boolean).join(' ') || m.query;
+    const sub = [m.source === 'barcode' && m.model ? `Model ${m.model}` : '', m.key_feature, m.size_dimensions].filter((x, j, arr) => x && arr.indexOf(x) === j).join(' · ');
+    const offerPrices = m.offers.map(o => o.price).sort((a, b) => a - b);
     return `
       <article class="match">
         <header>
@@ -357,42 +318,29 @@ function renderMatches() {
             ${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
           </div>
         </header>
-        <div class="prices">
-          ${used ? `<span class="pill used">${used}</span>` : ''}
-          ${m.new_price ? `<span class="pill">New ${money(m.new_price)}</span>` : ''}
-          <span class="pill conf-${m.confidence}">${m.confidence} confidence</span>
-        </div>
-        ${m.why ? `<p class="why">${esc(m.why)}</p>` : ''}
-        ${links.length ? `<p class="sources">Sources: ${links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(domain(u))}</a>`).join(' · ')}</p>` : ''}
+        <p class="found">${esc(m.found)}</p>
+        ${offerPrices.length ? `<div class="prices"><span class="pill">Online ${money(offerPrices[0])}–${money(offerPrices[offerPrices.length - 1])}</span></div>` : ''}
+        <div class="links">${linkHtml(researchLinks(m.query).slice(0, 4))}</div>
         <button type="button" class="btn primary" data-pick="${i}">This is it</button>
       </article>`;
-  }).join('');
+  }).join('') + `<p class="hint">Not sure what it is? Upload the main photo to <a href="https://lens.google.com/" target="_blank" rel="noopener noreferrer">Google Lens ↗</a>, or open it in the Photos app and tap the "Look Up" icon, then type what it is above.</p>`;
 }
 
 /* ---------- pricing ---------- */
-function computePricing(m) {
-  const compPrices = m.comps.filter(c => c.price && !/^new/i.test(c.condition)).map(c => c.price).sort((a, b) => a - b);
-  const all = [...compPrices];
-  if (m.used_price_low) all.push(m.used_price_low);
-  if (m.used_price_high) all.push(m.used_price_high);
-  if (!all.length && m.new_price) {
-    // No used data: estimate from retail
-    all.push(m.new_price * 0.4, m.new_price * 0.65);
-  }
-  if (!all.length) return null;
-  all.sort((a, b) => a - b);
-  const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.max(0, Math.round((arr.length - 1) * p)))];
-  const low = m.used_price_low || pct(all, 0.15);
-  const high = m.used_price_high || pct(all, 0.85);
-  const mid = compPrices.length >= 3 ? pct(compPrices, 0.5) : (low + high) / 2;
-  return {
-    low: roundPrice(Math.min(low, mid)),
-    mid: roundPrice(Math.min(Math.max(mid, low), high)),
-    high: roundPrice(Math.max(high, mid)),
-    newPrice: m.new_price,
-    n: compPrices.length,
-    estimatedFromRetail: !compPrices.length && !m.used_price_low && !m.used_price_high
-  };
+function parsePrices(s) {
+  return String(s || '').split(/[^\d.]+/).map(parseFloat).filter(n => Number.isFinite(n) && n > 0 && n < 100000);
+}
+function computePricing() {
+  const comps = parsePrices($('#compPrices').value).sort((a, b) => a - b);
+  const newPrice = num($('#newPrice').value) || null;
+  const pct = (p) => comps[Math.min(comps.length - 1, Math.max(0, Math.round((comps.length - 1) * p)))];
+  let low, mid, high, estimated = false;
+  if (comps.length >= 3) { low = pct(0.15); mid = pct(0.5); high = pct(0.85); }
+  else if (comps.length === 2) { low = comps[0]; high = comps[1]; mid = (low + high) / 2; }
+  else if (comps.length === 1) { mid = comps[0]; low = mid * 0.8; high = mid * 1.15; }
+  else if (newPrice) { low = newPrice * 0.4; mid = newPrice * 0.55; high = newPrice * 0.7; estimated = true; }
+  else return null;
+  return { low: roundPrice(low), mid: roundPrice(mid), high: roundPrice(Math.max(high, mid)), newPrice, n: comps.length, estimated };
 }
 function suggestedForCondition(cond) {
   const p = state.pricing;
@@ -415,6 +363,7 @@ function setPrice(v, presetKey = null) {
   $$('.preset').forEach(b => b.classList.toggle('on', b.dataset.key === presetKey));
 }
 function renderPricing() {
+  state.pricing = computePricing();
   const p = state.pricing;
   const range = $('#priceRange');
   const presets = $('#pricePresets');
@@ -422,48 +371,39 @@ function renderPricing() {
   if (!p) {
     range.max = '500';
     presets.innerHTML = '';
-    basis.textContent = 'No price data found. Set your own price.';
-    $('#compsBox').hidden = true;
-    setPrice(0);
+    basis.textContent = 'Tap a search above, then type a few prices you see. Search-perch suggests Quick sale, Fair and Top prices from them.';
     return;
   }
-  const top = Math.max(p.high * 1.5, p.newPrice || 0, 20);
+  const top = Math.max(p.high * 1.5, p.newPrice || 0, 50);
   range.max = String(Math.ceil(top / 10) * 10);
   range.step = top > 400 ? '5' : '1';
-  presets.innerHTML = [
-    ['low', 'Quick sale', p.low],
-    ['mid', 'Fair', p.mid],
-    ['high', 'Top', p.high]
-  ].map(([k, label, v]) => `<button type="button" class="preset" data-key="${k}" data-val="${v}"><b>${money(v)}</b><small>${label}</small></button>`).join('');
-  const parts = [];
-  if (p.estimatedFromRetail) parts.push(`No used listings found — estimated from the ${money(p.newPrice)} retail price.`);
-  else {
-    parts.push(p.n ? `Based on ${p.n} listing${p.n === 1 ? '' : 's'} found online` : 'Based on online resale prices');
-    parts[0] += `: used ${money(p.low)}–${money(p.high)}`;
-    if (p.newPrice) parts[0] += `, new ${money(p.newPrice)}`;
-    parts[0] += '.';
-  }
-  parts.push('Pick a condition and the price adjusts.');
-  basis.textContent = parts.join(' ');
-
-  const comps = state.match.comps.filter(c => c.price);
-  $('#compsBox').hidden = !comps.length;
-  $('#compsList').innerHTML = comps.map(c => `
+  presets.innerHTML = [['low', 'Quick sale', p.low], ['mid', 'Fair', p.mid], ['high', 'Top', p.high]]
+    .map(([k, label, v]) => `<button type="button" class="preset" data-key="${k}" data-val="${v}"><b>${money(v)}</b><small>${label}</small></button>`).join('');
+  basis.textContent = (p.estimated
+    ? `Estimated from the ${money(p.newPrice)} retail price. Add a few sold prices for a better range.`
+    : `From ${p.n} price${p.n === 1 ? '' : 's'} you entered: ${money(p.low)}–${money(p.high)}${p.newPrice ? `, new ${money(p.newPrice)}` : ''}.`) +
+    ' Picking a condition adjusts the price.';
+  const cond = $('#condition .chip.on')?.dataset.val;
+  const s = suggestedForCondition(cond);
+  setPrice(s.value, s.key);
+}
+function renderOffers() {
+  const offers = state.match.offers || [];
+  $('#compsBox').hidden = !offers.length;
+  $('#compsList').innerHTML = offers.map(c => `
     <li>
       <span>${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title || 'Listing')}</a>` : esc(c.title || 'Listing')}
         <small>${esc([c.source, c.condition].filter(Boolean).join(' · '))}</small></span>
       <b>${money(c.price)}</b>
     </li>`).join('');
-  setPrice(p.mid, 'mid');
 }
 
 /* ---------- details ---------- */
 function blankMatch() {
-  return normalizeMatch({ brand: '', product_name: '', typical_included: [], comps: [], source_urls: [] });
+  return makeMatch({ query: '' });
 }
 function startDetails(match, manual = false) {
   state.match = match;
-  state.pricing = computePricing(match);
   const name = [match.brand, match.product_name].filter(Boolean).join(' ');
   $('#detailsFor').textContent = manual ? 'Fill in the item details at the bottom, then pick condition and price.' : name;
 
@@ -490,16 +430,39 @@ function startDetails(match, manual = false) {
   $('#itemDetails').open = manual || !match.size_dimensions || !match.color_material;
 
   // shipping
-  $('#offerPickup').checked = true;
-  $('#offerShipping').checked = true;
-  renderShipSummary();
+  setDelivery(settings.delivery);
 
+  // price research
+  $('#compPrices').value = '';
+  $('#newPrice').value = match.new_price ? String(Math.round(match.new_price)) : '';
+  updatePriceLinks();
+  renderOffers();
+  setPrice(0);
   renderPricing();
   show('details');
 }
+function priceQuery() {
+  return [clean($('#fBrand').value), clean($('#fName').value), clean($('#fModel').value)].filter(Boolean).join(' ') || state.match?.query || '';
+}
+function updatePriceLinks() {
+  const q = priceQuery();
+  $('#priceLinks').innerHTML = q ? linkHtml(researchLinks(q).slice(0, 3)) : '';
+}
+function setDelivery(v) {
+  $$('#delivery button').forEach(b => b.classList.toggle('on', b.dataset.val === v));
+  renderShipSummary();
+}
+function currentDelivery() {
+  return $('#delivery button.on')?.dataset.val || settings.delivery;
+}
 function renderShipSummary() {
-  $('#pickupWhere').textContent = settings.location;
-  $('#shipSummary').textContent = `${settings.carrier}, ${settings.shipDays} days`;
+  const pickup = `Pickup near ${settings.location} (${joinPayments(settings.payments)})`;
+  const ship = `ships via ${settings.carrier} in ${settings.shipDays} business day${settings.shipDays === '1' ? '' : 's'}`;
+  $('#deliverySummary').textContent = {
+    pickup: `${pickup}. No shipping.`,
+    both: `${pickup}, or ${ship}.`,
+    ship: `Shipping only: ${ship}.`
+  }[currentDelivery()];
 }
 function renderIncluded() {
   $('#included').innerHTML = state.included.map((it, i) => `
@@ -587,12 +550,17 @@ function buildAd() {
   (included.length ? included : [head]).forEach(i => L.push(B + i));
   L.push('');
 
-  const ship = $('#offerShipping').checked, pickup = $('#offerPickup').checked;
-  if (ship || pickup) {
-    L.push('Shipping & Pickup');
-    if (ship) L.push(`${B}Shipping: Ships within ${settings.shipDays} business day${settings.shipDays === '1' ? '' : 's'} via ${settings.carrier} with tracking.`);
-    if (pickup) L.push(`${B}Local Pickup: Available near ${settings.location}. ${joinPayments(settings.payments)} only.`);
+  const delivery = currentDelivery();
+  const ship = delivery !== 'pickup', pickup = delivery !== 'ship';
+  L.push(delivery === 'pickup' ? 'Pickup' : delivery === 'ship' ? 'Shipping' : 'Shipping & Pickup');
+  if (ship) L.push(`${B}Shipping: Ships within ${settings.shipDays} business day${settings.shipDays === '1' ? '' : 's'} via ${settings.carrier} with tracking.`);
+  if (pickup && !ship) {
+    L.push(`${B}Local Pickup Only: Available near ${settings.location}. ${joinPayments(settings.payments)} only.`);
+    L.push(`${B}No shipping.`);
+  } else if (pickup) {
+    L.push(`${B}Local Pickup: Available near ${settings.location}. ${joinPayments(settings.payments)} only.`);
   }
+  if (ship && !pickup) L.push(`${B}No local pickup.`);
 
   const ad = { title, price: price ? String(price) : '', body: L.join('\n').trim(), savedAt: Date.now() };
   try { localStorage.setItem(LAST_AD_KEY, JSON.stringify(ad)); } catch {}
@@ -669,6 +637,7 @@ function newItem() {
 }
 function goPhotos() {
   $('#lastAdBtn').hidden = !loadLastAd();
+  $('#resumeBtn').hidden = !!state.result || !localStorage.getItem(LAST_RESEARCH_KEY);
   show('photos');
 }
 
@@ -715,6 +684,7 @@ document.addEventListener('click', (e) => {
     }
     return;
   }
+  if (t.parentElement?.id === 'delivery') { setDelivery(t.dataset.val); return; }
   if (t.parentElement?.id === 'works') {
     $$('#works button').forEach(b => b.classList.toggle('on', b === t));
     return;
@@ -725,13 +695,18 @@ document.addEventListener('click', (e) => {
     case 'settings': fillSettingsForm(); show('setup'); break;
     case 'save-settings':
       readSettingsForm();
-      if (!settings.apiKey) { toast('Add your API key to search'); return; }
       toast('Saved');
       renderShipSummary();
       if (state.match) show('details'); else goPhotos();
       break;
-    case 'search': runSearch(); break;
-    case 'cancel-search': state.abort?.abort(); break;
+    case 'search': runResearch(); break;
+    case 'cancel-search': state.runId++; goPhotos(); break;
+    case 'own-search': addOwnSearch(); break;
+    case 'resume': {
+      try { state.result = JSON.parse(localStorage.getItem(LAST_RESEARCH_KEY)); } catch {}
+      if (state.result) { renderMatches(); show('matches'); }
+      break;
+    }
     case 'back-photos': goPhotos(); break;
     case 'manual': startDetails(blankMatch(), true); break;
     case 'add-included': {
@@ -771,11 +746,14 @@ $('#price').addEventListener('input', (e) => {
   state.pricePreset = null;
   $$('.preset').forEach(b => b.classList.remove('on'));
 });
+$('#compPrices').addEventListener('input', renderPricing);
+$('#newPrice').addEventListener('input', renderPricing);
+['#fBrand', '#fName', '#fModel'].forEach(id => $(id).addEventListener('change', updatePriceLinks));
+$('#ownQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addOwnSearch(); } });
 $('#adTitle').addEventListener('input', () => { updateTitleCount(); persistEditedAd(); });
 $('#adBody').addEventListener('input', persistEditedAd);
 $('#adPrice').addEventListener('input', persistEditedAd);
 
 /* ---------- start ---------- */
 renderPhotos();
-if (!settings.apiKey) { fillSettingsForm(); show('setup'); }
-else goPhotos();
+goPhotos();
